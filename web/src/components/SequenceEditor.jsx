@@ -48,6 +48,8 @@ export default function SequenceEditor({
   // Painting & Range Selection State
   const [brushValue, setBrushValue] = useState(255);
   const [stepWidthPx, setStepWidthPx] = useState(8);
+  const [viewportWidth, setViewportWidth] = useState(1000);
+  const [scrollLeft, setScrollLeft] = useState(0);
   const [selectionStart, setSelectionStart] = useState(null);
   const [selectionEnd, setSelectionEnd] = useState(null);
   const [patternSpeed, setPatternSpeed] = useState(4); // steps per beat/shift
@@ -132,6 +134,10 @@ export default function SequenceEditor({
       setFrames(initialFrames);
       setWaveformPeaks(waveData.peaks || []);
       setDirty(false);
+      setScrollLeft(0);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollLeft = 0;
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -183,7 +189,9 @@ export default function SequenceEditor({
           const viewLeft = container.scrollLeft;
           const viewWidth = container.clientWidth;
           if (playheadX > viewLeft + viewWidth * 0.8 || playheadX < viewLeft) {
-            container.scrollLeft = Math.max(0, playheadX - viewWidth * 0.25);
+            const nextScroll = Math.max(0, playheadX - viewWidth * 0.25);
+            container.scrollLeft = nextScroll;
+            setScrollLeft(nextScroll);
           }
         }
 
@@ -248,21 +256,90 @@ export default function SequenceEditor({
     };
   }, [currentStep, isPlaying]);
 
-  // Draw the waveform + 8-channel sequencer grid on Canvas
+  // Track viewport width of scroll container so canvas only allocates visible width
+  useEffect(() => {
+    const updateViewportSize = () => {
+      if (scrollContainerRef.current) {
+        const w = Math.max(400, Math.min(4096, scrollContainerRef.current.clientWidth || 1000));
+        setViewportWidth(w);
+      }
+    };
+    updateViewportSize();
+    window.addEventListener('resize', updateViewportSize);
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined' && scrollContainerRef.current) {
+      observer = new ResizeObserver(updateViewportSize);
+      observer.observe(scrollContainerRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', updateViewportSize);
+      if (observer) observer.disconnect();
+    };
+  }, [loading, currentSong?.id]);
+
+  // Draw the waveform + 8-channel sequencer grid on a Virtualized Viewport Canvas
+  // (Prevents >32,767px browser canvas crash on long songs / 25ms timing)
   const drawTimeline = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || frames.length === 0) return;
 
     const totalSteps = frames.length;
-    const width = Math.max(600, totalSteps * stepWidthPx);
+    const viewW = Math.max(400, Math.min(4096, viewportWidth || 1000));
+    const totalWidth = Math.max(viewW, totalSteps * stepWidthPx);
     const height = HEADER_HEIGHT + WAVEFORM_HEIGHT + channelsCount * ROW_HEIGHT;
+    const scrollOffset = Math.max(0, Math.min(totalWidth - viewW, scrollLeft));
 
-    if (canvas.width !== width) canvas.width = width;
+    if (canvas.width !== viewW) canvas.width = viewW;
     if (canvas.height !== height) canvas.height = height;
 
+    const firstVisibleStep = Math.max(0, Math.floor(scrollOffset / stepWidthPx) - 2);
+    const lastVisibleStep = Math.min(
+      totalSteps - 1,
+      Math.ceil((scrollOffset + viewW) / stepWidthPx) + 2
+    );
+
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Clear & fill screen-space backgrounds
     ctx.fillStyle = '#11161d';
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, viewW, height);
+
+    // Header background
+    ctx.fillStyle = '#1a222d';
+    ctx.fillRect(0, 0, viewW, HEADER_HEIGHT);
+
+    // Waveform background
+    const waveTop = HEADER_HEIGHT;
+    const waveMid = waveTop + WAVEFORM_HEIGHT / 2;
+    ctx.fillStyle = '#151c25';
+    ctx.fillRect(0, waveTop, viewW, WAVEFORM_HEIGHT);
+
+    // Channel row backgrounds & horizontal dividers in screen space
+    const gridTop = HEADER_HEIGHT + WAVEFORM_HEIGHT;
+    for (let ch = 0; ch < channelsCount; ch++) {
+      const rowY = gridTop + ch * ROW_HEIGHT;
+      ctx.fillStyle = ch % 2 === 0 ? '#141a22' : '#11161d';
+      ctx.fillRect(0, rowY, viewW, ROW_HEIGHT);
+      ctx.strokeStyle = '#232d3b';
+      ctx.beginPath();
+      ctx.moveTo(0, rowY + ROW_HEIGHT);
+      ctx.lineTo(viewW, rowY + ROW_HEIGHT);
+      ctx.stroke();
+    }
+
+    // Horizontal dividers for Header and Waveform
+    ctx.strokeStyle = '#2c3847';
+    ctx.beginPath();
+    ctx.moveTo(0, HEADER_HEIGHT);
+    ctx.lineTo(viewW, HEADER_HEIGHT);
+    ctx.moveTo(0, waveTop + WAVEFORM_HEIGHT);
+    ctx.lineTo(viewW, waveTop + WAVEFORM_HEIGHT);
+    ctx.stroke();
+
+    // Translate into timeline world space for visible steps only
+    ctx.save();
+    ctx.translate(-scrollOffset, 0);
 
     // 1. Draw Selection Range Highlight if active
     const selMin =
@@ -275,28 +352,21 @@ export default function SequenceEditor({
         : null;
 
     if (selMin !== null && selMax !== null) {
-      ctx.fillStyle = 'rgba(52, 152, 219, 0.16)';
-      ctx.fillRect(
-        selMin * stepWidthPx,
-        0,
-        (selMax - selMin + 1) * stepWidthPx,
-        height
-      );
+      const selX1 = Math.max(scrollOffset, selMin * stepWidthPx);
+      const selX2 = Math.min(scrollOffset + viewW, (selMax + 1) * stepWidthPx);
+      if (selX2 > selX1) {
+        ctx.fillStyle = 'rgba(52, 152, 219, 0.16)';
+        ctx.fillRect(selX1, 0, selX2 - selX1, height);
+      }
     }
 
-    // 2. Draw Time Ruler Header
-    ctx.fillStyle = '#1a222d';
-    ctx.fillRect(0, 0, width, HEADER_HEIGHT);
-    ctx.strokeStyle = '#2c3847';
-    ctx.beginPath();
-    ctx.moveTo(0, HEADER_HEIGHT);
-    ctx.lineTo(width, HEADER_HEIGHT);
-    ctx.stroke();
-
+    // 2. Draw Time Ruler Ticks & Labels + Vertical Second Grid Lines (visible slice only)
     const stepsPerSec = Math.max(1, Math.round(1000 / timingMs));
+    const firstTickStep = Math.max(0, Math.floor(firstVisibleStep / stepsPerSec) * stepsPerSec);
+
     ctx.fillStyle = '#95a5a6';
     ctx.font = '11px monospace';
-    for (let step = 0; step < totalSteps; step += stepsPerSec) {
+    for (let step = firstTickStep; step <= lastVisibleStep; step += stepsPerSec) {
       const x = step * stepWidthPx;
       const secs = Math.round((step * timingMs) / 1000);
       ctx.strokeStyle = '#34495e';
@@ -307,42 +377,40 @@ export default function SequenceEditor({
       ctx.fillText(formatSecShort(secs), x + 3, 16);
     }
 
-    // 3. Draw Audio Waveform Track
-    const waveTop = HEADER_HEIGHT;
-    const waveMid = waveTop + WAVEFORM_HEIGHT / 2;
-    ctx.fillStyle = '#151c25';
-    ctx.fillRect(0, waveTop, width, WAVEFORM_HEIGHT);
+    // Vertical grid lines across channel rows
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.beginPath();
+    for (let step = firstTickStep; step <= lastVisibleStep; step += stepsPerSec) {
+      const x = step * stepWidthPx;
+      ctx.moveTo(x, gridTop);
+      ctx.lineTo(x, height);
+    }
+    ctx.stroke();
 
+    // 3. Draw Visible Audio Waveform Peaks
     if (waveformPeaks.length > 0) {
       ctx.fillStyle = 'rgba(46, 204, 113, 0.55)';
       const numPeaks = waveformPeaks.length;
-      for (let i = 0; i < numPeaks; i++) {
-        const x = (i / numPeaks) * width;
-        const barW = Math.max(1.5, width / numPeaks);
+      const firstPeak = Math.max(0, Math.floor((scrollOffset / totalWidth) * numPeaks) - 1);
+      const lastPeak = Math.min(
+        numPeaks - 1,
+        Math.ceil(((scrollOffset + viewW) / totalWidth) * numPeaks) + 1
+      );
+      const barW = Math.max(1.5, totalWidth / numPeaks);
+      for (let i = firstPeak; i <= lastPeak; i++) {
+        const x = (i / numPeaks) * totalWidth;
         const amp = Math.max(0.04, waveformPeaks[i]) * (WAVEFORM_HEIGHT * 0.44);
         ctx.fillRect(x, waveMid - amp, barW, amp * 2);
       }
     }
 
-    ctx.strokeStyle = '#2c3847';
-    ctx.beginPath();
-    ctx.moveTo(0, waveTop + WAVEFORM_HEIGHT);
-    ctx.lineTo(width, waveTop + WAVEFORM_HEIGHT);
-    ctx.stroke();
-
-    // 4. Draw 8 Channel Rows & Cells
-    const gridTop = HEADER_HEIGHT + WAVEFORM_HEIGHT;
-
+    // 4. Draw Visible Channel Cells
+    const cellW = Math.max(1, stepWidthPx - 1);
     for (let ch = 0; ch < channelsCount; ch++) {
       const rowY = gridTop + ch * ROW_HEIGHT;
       const baseColor = CHANNEL_COLORS[ch % CHANNEL_COLORS.length];
 
-      // Row background
-      ctx.fillStyle = ch % 2 === 0 ? '#141a22' : '#11161d';
-      ctx.fillRect(0, rowY, width, ROW_HEIGHT);
-
-      // Active cells
-      for (let step = 0; step < totalSteps; step++) {
+      for (let step = firstVisibleStep; step <= lastVisibleStep; step++) {
         const val = frames[step]?.[ch] || 0;
         if (val > 0) {
           const alpha = 0.2 + (val / 255) * 0.8;
@@ -351,51 +419,39 @@ export default function SequenceEditor({
           ctx.fillRect(
             step * stepWidthPx + 1,
             rowY + ROW_HEIGHT - 2 - barHeight,
-             Math.max(1, stepWidthPx - 1),
+            cellW,
             barHeight
           );
         }
       }
-
-      // Row bottom line
-      ctx.strokeStyle = '#232d3b';
-      ctx.beginPath();
-      ctx.moveTo(0, rowY + ROW_HEIGHT);
-      ctx.lineTo(width, rowY + ROW_HEIGHT);
-      ctx.stroke();
     }
 
-    // Beat / second vertical grid lines
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.beginPath();
-    for (let step = 0; step < totalSteps; step += stepsPerSec) {
-      const x = step * stepWidthPx;
-      ctx.moveTo(x, gridTop);
-      ctx.lineTo(x, height);
-    }
-    ctx.stroke();
-
-    // 5. Draw Playhead Cursor
+    // 5. Draw Playhead Cursor (if within visible viewport)
     const playheadX = currentStep * stepWidthPx;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(playheadX, 0);
-    ctx.lineTo(playheadX, height);
-    ctx.stroke();
-    ctx.lineWidth = 1;
+    if (playheadX >= scrollOffset - 12 && playheadX <= scrollOffset + viewW + 12) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(playheadX, 0);
+      ctx.lineTo(playheadX, height);
+      ctx.stroke();
+      ctx.lineWidth = 1;
 
-    // Playhead cap triangle
-    ctx.fillStyle = '#e74c3c';
-    ctx.beginPath();
-    ctx.moveTo(playheadX - 6, 0);
-    ctx.lineTo(playheadX + 6, 0);
-    ctx.lineTo(playheadX, 10);
-    ctx.closePath();
-    ctx.fill();
+      ctx.fillStyle = '#e74c3c';
+      ctx.beginPath();
+      ctx.moveTo(playheadX - 6, 0);
+      ctx.lineTo(playheadX + 6, 0);
+      ctx.lineTo(playheadX, 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
   }, [
     frames,
     stepWidthPx,
+    viewportWidth,
+    scrollLeft,
     channelsCount,
     timingMs,
     waveformPeaks,
@@ -413,7 +469,8 @@ export default function SequenceEditor({
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
+    const currentScroll = scrollContainerRef.current?.scrollLeft || 0;
+    const x = e.clientX - rect.left + currentScroll;
     const y = e.clientY - rect.top;
     const step = Math.min(
       frames.length - 1,
@@ -1186,17 +1243,37 @@ export default function SequenceEditor({
                 ))}
               </div>
 
-              {/* Scrollable Canvas Viewport */}
-              <div className="timeline-scroll-viewport" ref={scrollContainerRef}>
-                <canvas
-                  ref={canvasRef}
-                  className="sequence-canvas"
-                  onMouseDown={handleCanvasMouseDown}
-                  onMouseMove={handleCanvasMouseMove}
-                  onMouseUp={handleCanvasMouseUp}
-                  onMouseLeave={handleCanvasMouseUp}
-                  onContextMenu={(e) => e.preventDefault()}
-                />
+              {/* Scrollable Virtualized Canvas Viewport */}
+              <div
+                className="timeline-scroll-viewport"
+                ref={scrollContainerRef}
+                onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
+              >
+                <div
+                  className="timeline-virtual-track"
+                  style={{
+                    width: `${Math.max(viewportWidth, frames.length * stepWidthPx)}px`,
+                    height: `${HEADER_HEIGHT + WAVEFORM_HEIGHT + channelsCount * ROW_HEIGHT}px`,
+                    position: 'relative'
+                  }}
+                >
+                  <canvas
+                    ref={canvasRef}
+                    className="sequence-canvas"
+                    style={{
+                      position: 'sticky',
+                      left: 0,
+                      top: 0,
+                      width: `${viewportWidth}px`,
+                      height: `${HEADER_HEIGHT + WAVEFORM_HEIGHT + channelsCount * ROW_HEIGHT}px`
+                    }}
+                    onMouseDown={handleCanvasMouseDown}
+                    onMouseMove={handleCanvasMouseMove}
+                    onMouseUp={handleCanvasMouseUp}
+                    onMouseLeave={handleCanvasMouseUp}
+                    onContextMenu={(e) => e.preventDefault()}
+                  />
+                </div>
               </div>
             </div>
             <div className="timeline-footer-hint">

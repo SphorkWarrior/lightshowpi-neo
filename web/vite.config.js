@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '0.0.0.0',  // Listen on all network interfaces for remote access
+    allowedHosts: ['lightshowpi.local', 'lightshowpi'],
     port: 3000,
     watch: {
       ignored: [

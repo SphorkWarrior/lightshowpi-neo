@@ -140,7 +140,8 @@ app.add_middleware(
 # Include routers
 app.include_router(lightshow.router)
 app.include_router(schedules.router)
-app.include_router(buttons.router)
+app.include_router(buttons.router, prefix="/api")
+app.include_router(buttons.router, include_in_schema=False)
 app.include_router(songs.router)
 app.include_router(playlists.router)
 

@@ -79,7 +79,19 @@ music/**/*.mp3
 music/**/*.wav
 music/**/*.flac
 music/**/*.ogg
+music/**/*.oga
 music/**/*.m4a
+music/**/*.m4b
+music/**/*.mp4
+music/**/*.aac
+music/**/*.wma
+music/**/*.aif
+music/**/*.csv
+music/**/.*.cfg
+music/**/.*.sync
+music/**/.*.waveform.json
+music/playlists/
+music/.csv_backups*/
 !music/sample/
 
 # LED configs (except defaults)
@@ -96,6 +108,10 @@ config/overrides*.cfg
 .cache/
 
 # API Backend
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 api/data/*.db
 api/data/*.db-journal
 .env
