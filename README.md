@@ -1,18 +1,22 @@
-# LightShowPi Neo
+# LightShowPi Neo (Raspberry Pi Zero 2 W Fork)
 
-> Modern Python 3 resurrection of LightShowPi for Raspberry Pi 3+
+> Fork of LightShowPi Neo tailored specifically for the **Raspberry Pi Zero 2 W**
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![License: BSD](https://img.shields.io/badge/License-BSD-green.svg)](LICENSE)
-[![Pi 3+](https://img.shields.io/badge/Raspberry%20Pi-3%2B-red.svg)](https://www.raspberrypi.org/)
+[![Pi Zero 2 W / 3+](https://img.shields.io/badge/Raspberry%20Pi-Zero%202%20W%20%2F%203%2B-red.svg)](https://www.raspberrypi.org/)
 [![Neo](https://img.shields.io/badge/LightShowPi-Neo-brightgreen.svg)](FORK.md)
 [![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)](#testing)
 
-**LightShowPi Neo** is a modernized fork of the original LightShowPi that synchronizes Christmas light displays to music on Raspberry Pi. Rebuilt for Python 3.9+, Pi 3/4/5, and pure PyPI dependencies.
+> **⚠️ Fork Notice — Check Out the Original Project First!**
+>
+> This repository (`pi_zero_2w` branch) is a personal fork created **specifically for the Raspberry Pi Zero 2 W** and includes some **major changes** tailored to that hardware and setup—including performance/memory refactoring for the Pi Zero 2 W, Web UI song upload and playlist management, a Web Custom Light Sequence Studio, per-song Custom Sequence vs. FFT toggling, and a relay-safe binary sequence generator (`tools/generate_custom_sequences.py`).
+>
+> **If you are looking for LightShowPi Neo for general use (especially on Raspberry Pi 3, 4, or 5), you should definitely check out the original upstream codebase at [github.com/CheeseMochi/lightshowpi-neo](https://github.com/CheeseMochi/lightshowpi-neo) — they are awesome and their repository is more up-to-date!**
 
-**Latest Version:** v0.9.0 Beta 1 (December 2025) • [See what's different from original →](FORK.md)
+**LightShowPi Neo** is a modernized fork of the original LightShowPi ([lightshowpi.org](http://lightshowpi.org/)) that synchronizes Christmas light displays to music on Raspberry Pi. Rebuilt for Python 3.9+ and pure PyPI dependencies.
 
-> **⚠️ Important:** This is an independent fork, not the official LightShowPi. For the original project, visit [lightshowpi.org](http://lightshowpi.org/)
+**Upstream Version Base:** v0.9.0 Beta 1 (December 2025) • [See what's different from original LightShowPi →](FORK.md)
 
 ---
 
@@ -51,16 +55,17 @@
 
 ### Hardware
 
-**Supported Raspberry Pi Models:**
+**Supported Raspberry Pi Models (in this fork):**
+- ✅ Raspberry Pi Zero 2 W (primary target of this `pi_zero_2w` fork)
 - ✅ Raspberry Pi 3 (all variants)
 - ✅ Raspberry Pi 4 (all RAM sizes)
 - ✅ Raspberry Pi 5
-- ❌ Pi 1, Pi 2, Pi Zero (insufficient performance)
+- ❌ Pi 1, Pi 2, original single-core Pi Zero (insufficient performance)
 
-**Why Pi 3+ Required:**
-- Real-time audio processing requires significant CPU
+**Hardware Notes:**
+- Real-time audio processing is optimized in this fork for the Pi Zero 2 W (quad-core Cortex-A53, 512MB RAM) alongside pre-computed custom light sequences
 - 40-pin GPIO header (all supported models)
-- Minimum 1GB RAM, 2-8GB recommended
+- For Pi 3/4/5, upstream recommends 1GB+ RAM (2–8GB ideal) and [the upstream repository](https://github.com/CheeseMochi/lightshowpi-neo)
 
 **Optional Hardware:**
 - GPIO expanders (MCP23017/MCP23008) for additional channels
