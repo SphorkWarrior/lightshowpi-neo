@@ -222,6 +222,7 @@ class Lightshow(object):
         self.sequence_timing_ms = float(cm.custom_sequences.timing)
         self.sequence_brightness_range = float(cm.custom_sequences.brightness_range)
         self.sequence_matrix = None
+        self.last_song_skipped = False
 
         self.output = lambda raw_data: None
 
@@ -1013,7 +1014,59 @@ class Lightshow(object):
             PrePostShow('postshow', hc).execute()
 
         # We're done, turn it all off and clean up things ;)
+        self.last_song_skipped = bool(play_now)
         hc.clean_up()
+
+    def run_between_songs_idle(self):
+        """Reload config between songs and pause for idle_time_between_songs if configured."""
+        try:
+            cm.reload_config()
+            self.attenuate_pct = cm.lightshow.attenuate_pct
+            self.sd_low = cm.lightshow.SD_low
+            self.sd_high = cm.lightshow.SD_high
+            self.decay_factor = cm.lightshow.decay_factor
+            self.sequence_timing_ms = float(cm.custom_sequences.timing)
+            self.sequence_brightness_range = float(cm.custom_sequences.brightness_range)
+        except Exception as e:
+            log.warning("Failed to reload config between songs: %s", e)
+
+        if self.last_song_skipped:
+            self.last_song_skipped = False
+            return
+
+        idle_sec = float(getattr(cm.lightshow, 'idle_time_between_songs', 0.0) or 0.0)
+        if idle_sec <= 0.0:
+            return
+
+        idle_mode = getattr(cm.lightshow, 'idle_lights_mode', 'off')
+        idle_channels = getattr(cm.lightshow, 'idle_lights_channels', []) or []
+
+        log.info("Idle between songs for %.1fs (mode=%s, channels=%s)", idle_sec, idle_mode, idle_channels)
+        self.network.set_playing()
+        hc.initialize(reset=True)
+        try:
+            if idle_mode == 'on':
+                hc.turn_on_lights(False)
+            elif idle_mode == 'custom':
+                for ch in idle_channels:
+                    if 1 <= int(ch) <= cm.hardware.gpio_len:
+                        hc.set_light(int(ch) - 1, False, 1.0)
+
+            cm.update_state('now_playing', f"Idle ({int(round(idle_sec))}s)")
+            _write_now_playing(cm.home_dir, f"Idle between songs ({int(round(idle_sec))}s)")
+
+            start = time.time()
+            while (time.time() - start) < idle_sec:
+                cm.load_state()
+                if int(cm.get_state('play_now', "0")):
+                    cm.update_state('play_now', "0")
+                    break
+                time.sleep(0.2)
+        finally:
+            self.network.unset_playing()
+            cm.update_state('now_playing', "0")
+            _write_now_playing(cm.home_dir, "")
+            hc.clean_up()
 
     def network_client(self):
         """Network client support"""
@@ -1158,5 +1211,6 @@ if __name__ == "__main__":
         if args.loop and args.playlist and not args.createcache:
             while True:
                 lightshow.play_song()
+                lightshow.run_between_songs_idle()
         else:
             lightshow.play_song()

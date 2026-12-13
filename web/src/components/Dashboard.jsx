@@ -9,6 +9,7 @@ import {
 import ScheduleManager from './ScheduleManager';
 import PlaylistSongManager from './PlaylistSongManager';
 import SequenceEditor from './SequenceEditor';
+import ConfigManager from './ConfigManager';
 import '../styles/Dashboard.css';
 
 export default function Dashboard({ onLogout }) {
@@ -16,7 +17,7 @@ export default function Dashboard({ onLogout }) {
   const [upcomingEvents, setUpcomingEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activeView, setActiveView] = useState('dashboard'); // 'dashboard' | 'songs' | 'playlists' | 'sequence' | 'schedules'
+  const [activeView, setActiveView] = useState('dashboard'); // 'dashboard' | 'songs' | 'playlists' | 'sequence' | 'schedules' | 'config'
   const [editorSong, setEditorSong] = useState(null);
   const [buttonStatus, setButtonStatus] = useState(null);
   const [buttonHealth, setButtonHealth] = useState(null);
@@ -208,6 +209,15 @@ export default function Dashboard({ onLogout }) {
     );
   }
 
+  if (activeView === 'config') {
+    return (
+      <ConfigManager
+        onBack={() => setActiveView('dashboard')}
+        onLogout={onLogout}
+      />
+    );
+  }
+
   const customSongsCount = songsSummary.filter((s) => s.sequence_mode === 'custom').length;
   const activePlaylistObj = playlistsList.find((p) => p.is_active || p.active);
 
@@ -251,6 +261,13 @@ export default function Dashboard({ onLogout }) {
               onClick={() => setActiveView('schedules')}
             >
               📅 Schedules
+            </button>
+            <button
+              type="button"
+              className="nav-pill"
+              onClick={() => setActiveView('config')}
+            >
+              ⚙️ Config
             </button>
           </nav>
         </div>

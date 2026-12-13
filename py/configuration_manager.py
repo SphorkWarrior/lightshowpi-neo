@@ -119,6 +119,35 @@ class Configuration(object):
         self.set_terminal()
         self.set_custom_sequences()
 
+    def reload_config(self):
+        """Reload defaults.cfg and overrides.cfg from disk and refresh all sections."""
+        self.config.clear()
+        self.load_config()
+        self.set_hardware()
+        self.set_configs()
+        self.set_lightshow()
+        self.set_audio_processing()
+        self.set_network()
+        self.set_terminal()
+        self.set_custom_sequences()
+
+    def _get_lightshow_opt(self, key, fallback=None):
+        """Read a [lightshow] option, falling back to [ambient] for legacy configs."""
+        if self.config.has_option('lightshow', key):
+            return self.config.get('lightshow', key)
+        if self.config.has_option('ambient', key):
+            return self.config.get('ambient', key)
+        return fallback
+
+    def _get_lightshow_float(self, key, fallback=0.0):
+        raw = self._get_lightshow_opt(key, None)
+        if raw is None or str(raw).strip() == '':
+            return fallback
+        try:
+            return float(raw)
+        except (ValueError, TypeError):
+            return fallback
+
     def load_config(self):
         """Load config files into ConfigParser instance"""
         with open(self.config_dir + 'defaults.cfg') as f:
@@ -134,6 +163,23 @@ class Configuration(object):
         else:
             overrides.append(self.config_dir + "overrides.cfg")
         self.config.read(overrides)
+
+        # Promote legacy [ambient] keys from overrides into [lightshow] if not set under [lightshow] in overrides
+        ovr_parser = configparser.RawConfigParser(allow_no_value=True)
+        ovr_parser.read(overrides)
+        legacy_keys = (
+            'always_on_channels', 'always_off_channels', 'invert_channels',
+            'decay_factor', 'attenuate_pct', 'sd_low', 'sd_high',
+            'light_delay', 'log_level'
+        )
+        if ovr_parser.has_section('ambient'):
+            if not self.config.has_section('lightshow'):
+                self.config.add_section('lightshow')
+            for k in legacy_keys:
+                if ovr_parser.has_option('ambient', k) and not (
+                    ovr_parser.has_section('lightshow') and ovr_parser.has_option('lightshow', k)
+                ):
+                    self.config.set('lightshow', k, ovr_parser.get('ambient', k))
 
     # handle the program state / next 3 methods
     def load_state(self, force=False):
@@ -487,12 +533,27 @@ class Configuration(object):
 
         lghtshw["randomize_playlist"] = self.config.getboolean(ls, 'randomize_playlist', fallback=False)
 
+        idle_sec = self._get_lightshow_float('idle_time_between_songs', 0.0)
+        lghtshw["idle_time_between_songs"] = max(0.0, idle_sec)
+        idle_mode = str(self._get_lightshow_opt('idle_lights_mode', 'off') or 'off').strip().lower()
+        if idle_mode not in ('off', 'on', 'custom'):
+            idle_mode = 'off'
+        lghtshw["idle_lights_mode"] = idle_mode
+        idle_ch_raw = str(self._get_lightshow_opt('idle_lights_channels', '') or '').strip()
+        if not idle_ch_raw or idle_ch_raw == '-1':
+            lghtshw["idle_lights_channels"] = []
+        else:
+            lghtshw["idle_lights_channels"] = [
+                int(x.strip()) for x in idle_ch_raw.split(',')
+                if x.strip() and x.strip().lstrip('-').isdigit() and int(x.strip()) > 0
+            ]
+
         on_c = "always_on_channels"
-        lghtshw[on_c] = list(map(int, self.config.get(ls, on_c, fallback="-1").split(",")))
+        lghtshw[on_c] = list(map(int, str(self._get_lightshow_opt(on_c, "-1") or "-1").split(",")))
         off_c = "always_off_channels"
-        lghtshw[off_c] = list(map(int, self.config.get(ls, off_c, fallback="-1").split(",")))
+        lghtshw[off_c] = list(map(int, str(self._get_lightshow_opt(off_c, "-1") or "-1").split(",")))
         ic = "invert_channels"
-        lghtshw[ic] = list(map(int, self.config.get(ls, ic, fallback="-1").split(",")))
+        lghtshw[ic] = list(map(int, str(self._get_lightshow_opt(ic, "-1") or "-1").split(",")))
 
         # setup up preshow
         preshow = None
@@ -527,15 +588,15 @@ class Configuration(object):
                 postshow = postshow_script
 
         lghtshw['postshow'] = postshow
-        lghtshw["decay_factor"] = self.config.getfloat(ls, 'decay_factor', fallback=0.0)
-        lghtshw["attenuate_pct"] = self.config.getfloat(ls, 'attenuate_pct', fallback=0.0)
-        lghtshw["light_delay"] = self.config.getfloat(ls, 'light_delay', fallback=0.0)
+        lghtshw["decay_factor"] = self._get_lightshow_float('decay_factor', 0.0)
+        lghtshw["attenuate_pct"] = self._get_lightshow_float('attenuate_pct', 0.0)
+        lghtshw["light_delay"] = self._get_lightshow_float('light_delay', 0.0)
 
-        lghtshw["log_level"] = self.config.get(ls, 'log_level', fallback='INFO').upper()
+        lghtshw["log_level"] = str(self._get_lightshow_opt('log_level', 'INFO') or 'INFO').upper()
 
         # Standard Deviation
-        lghtshw["SD_low"] = self.config.getfloat(ls, 'SD_low', fallback=0.5)
-        lghtshw["SD_high"] = self.config.getfloat(ls, 'SD_high', fallback=0.75)
+        lghtshw["SD_low"] = self._get_lightshow_float('SD_low', 0.5)
+        lghtshw["SD_high"] = self._get_lightshow_float('SD_high', 0.75)
 
         self.lightshow = Section(lghtshw)
 

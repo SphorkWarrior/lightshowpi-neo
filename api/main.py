@@ -22,11 +22,12 @@ from api.core.auth import AuthManager
 from api.models.schemas import (
     UserLogin, Token, SystemHealth, LightshowState
 )
-from api.routers import lightshow, schedules, buttons, songs, playlists
+from api.routers import lightshow, schedules, buttons, songs, playlists, config as config_router
 from api.services.lightshow_manager import LightshowManager
 from api.services.scheduler import SchedulerService
 from api.services.button_manager import ButtonManagerService
 from api.services.media_service import MediaService, set_media_service
+from api.services.config_service import ConfigService, set_config_service
 
 # Configure logging
 logging.basicConfig(
@@ -43,6 +44,7 @@ lightshow_manager = None
 scheduler_service = None
 button_manager = None
 media_service = None
+config_service = None
 
 # API version
 API_VERSION = "1.1.0"
@@ -51,13 +53,15 @@ API_VERSION = "1.1.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle manager for FastAPI app."""
-    global db, auth_manager, api_config, lightshow_manager, scheduler_service, button_manager, media_service
+    global db, auth_manager, api_config, lightshow_manager, scheduler_service, button_manager, media_service, config_service
 
     app.state.start_time = time.time()
     log.info("Starting LightShowPi Neo API...")
 
     # Load configuration
     api_config = get_api_config()
+    config_service = ConfigService(api_config)
+    set_config_service(config_service)
 
     if not api_config.enabled:
         log.warning("API is not enabled in configuration. Set api.enabled=true to use the API.")
@@ -144,6 +148,7 @@ app.include_router(buttons.router, prefix="/api")
 app.include_router(buttons.router, include_in_schema=False)
 app.include_router(songs.router)
 app.include_router(playlists.router)
+app.include_router(config_router.router)
 
 
 def get_db():

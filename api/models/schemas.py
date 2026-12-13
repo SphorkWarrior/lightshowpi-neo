@@ -6,7 +6,7 @@ for all API endpoints.
 """
 
 from pydantic import BaseModel, Field, field_validator
-from typing import Optional, List
+from typing import Optional, List, Dict, Literal
 from datetime import datetime
 from enum import Enum
 
@@ -351,3 +351,108 @@ class WSStatusUpdate(BaseModel):
     state: LightshowState
     current_song: Optional[str] = None
     elapsed_time: Optional[float] = None
+
+
+# Configuration management models
+class ShowTransition(BaseModel):
+    """A single preshow or postshow light transition."""
+    type: Literal["on", "off"] = "on"
+    duration: float = Field(..., ge=0.0, le=600.0)
+    channel_control: Dict[str, List[int]] = Field(default_factory=dict)
+
+
+class ShowSequenceConfig(BaseModel):
+    """Preshow or postshow transition sequence configuration."""
+    enabled: bool = False
+    transitions: List[ShowTransition] = Field(default_factory=list)
+    audio_file: Optional[str] = None
+
+
+class LightshowConfigSection(BaseModel):
+    """[lightshow] configuration section."""
+    mode: LightshowMode = LightshowMode.PLAYLIST
+    randomize_playlist: bool = False
+    idle_time_between_songs: float = Field(default=0.0, ge=0.0, le=600.0)
+    idle_lights_mode: Literal["off", "on", "custom"] = "off"
+    idle_lights_channels: List[int] = Field(default_factory=list)
+    always_on_channels: List[int] = Field(default_factory=list)
+    always_off_channels: List[int] = Field(default_factory=list)
+    invert_channels: List[int] = Field(default_factory=list)
+    decay_factor: float = Field(default=0.0, ge=0.0, le=1.0)
+    attenuate_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    sd_low: float = Field(default=0.5, ge=0.0, le=5.0)
+    sd_high: float = Field(default=0.75, ge=0.0, le=5.0)
+    light_delay: float = Field(default=0.0, ge=0.0, le=5.0)
+    audio_out_card: str = "default"
+    audio_in_card: str = "default"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    preshow: ShowSequenceConfig = Field(default_factory=ShowSequenceConfig)
+    postshow: ShowSequenceConfig = Field(default_factory=ShowSequenceConfig)
+
+
+class AmbientConfigSection(BaseModel):
+    """[ambient] configuration section (channels exposed 1-based for UI consistency)."""
+    channels: List[int] = Field(default_factory=list)
+    brightness: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+class HardwareConfigSection(BaseModel):
+    """[hardware] configuration section."""
+    gpio_pins: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6, 7])
+    pin_modes: str = "onoff"
+    active_low_mode: bool = False
+    pwm_range: int = Field(default=100, ge=10, le=1000)
+
+
+class AudioProcessingConfigSection(BaseModel):
+    """[audio_processing] configuration section."""
+    chunk_size: int = Field(default=4096)
+    min_frequency: float = Field(default=20.0, ge=1.0, le=20000.0)
+    max_frequency: float = Field(default=15000.0, ge=100.0, le=24000.0)
+    custom_channel_mapping: str = ""
+    custom_channel_frequencies: str = ""
+
+    @field_validator("chunk_size")
+    @classmethod
+    def validate_chunk_size(cls, v):
+        if v not in (1024, 2048, 4096, 8192):
+            raise ValueError("chunk_size must be one of 1024, 2048, 4096, 8192")
+        return v
+
+
+class CustomSequencesConfigSection(BaseModel):
+    """[custom_sequences] configuration section."""
+    timing: int = Field(default=50, ge=10, le=2000)
+    brightness_range: int = Field(default=255, ge=1, le=255)
+
+
+class ButtonsConfigSection(BaseModel):
+    """[buttons] configuration section."""
+    enabled: bool = False
+    button_cooldown: int = Field(default=5, ge=0, le=120)
+    audio_auto_shutoff: int = Field(default=300, ge=0, le=7200)
+    repeat_max_iterations: int = Field(default=10, ge=1, le=1000)
+    repeat_hold_time: int = Field(default=5, ge=1, le=60)
+    log_button_presses: bool = True
+
+
+class AppConfigResponse(BaseModel):
+    """Full exposed LightShowPi configuration (excluding secrets)."""
+    channel_count: int
+    overrides_file: str
+    lightshow: LightshowConfigSection
+    ambient: AmbientConfigSection
+    hardware: HardwareConfigSection
+    audio_processing: AudioProcessingConfigSection
+    custom_sequences: CustomSequencesConfigSection
+    buttons: ButtonsConfigSection
+
+
+class AppConfigUpdate(BaseModel):
+    """Partial or full update payload for LightShowPi configuration."""
+    lightshow: Optional[LightshowConfigSection] = None
+    ambient: Optional[AmbientConfigSection] = None
+    hardware: Optional[HardwareConfigSection] = None
+    audio_processing: Optional[AudioProcessingConfigSection] = None
+    custom_sequences: Optional[CustomSequencesConfigSection] = None
+    buttons: Optional[ButtonsConfigSection] = None
