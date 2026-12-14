@@ -37,6 +37,16 @@ function clearAuthToken() {
 }
 
 /**
+ * Clear stored token and notify app when session is missing or rejected
+ */
+function notifyUnauthorized(reason = 'Session expired. Please log in again.') {
+  clearAuthToken();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: { reason } }));
+  }
+}
+
+/**
  * Make authenticated API request
  */
 async function apiRequest(endpoint, options = {}) {
@@ -62,6 +72,9 @@ async function apiRequest(endpoint, options = {}) {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
+      if (!options.skipAuth && (response.status === 401 || (response.status === 403 && !getAuthToken()))) {
+        notifyUnauthorized(error.detail || 'Session expired. Please log in again.');
+      }
       throw new ApiError(
         error.detail || `HTTP ${response.status}`,
         response.status,
@@ -107,6 +120,31 @@ export const auth = {
 
   isAuthenticated() {
     return !!getAuthToken();
+  },
+
+  async verifySession() {
+    if (!getAuthToken()) {
+      return false;
+    }
+    try {
+      await apiRequest('/auth/me');
+      return true;
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        clearAuthToken();
+      }
+      return false;
+    }
+  },
+
+  async changePassword(currentPassword, newPassword) {
+    return apiRequest('/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword
+      })
+    });
   }
 };
 
@@ -407,6 +445,45 @@ export const config = {
     return apiRequest('/config', {
       method: 'PUT',
       body: JSON.stringify(configData)
+    });
+  }
+};
+
+// =============================================================================
+// Test Mode API
+// =============================================================================
+
+export const testMode = {
+  async getStatus() {
+    return apiRequest('/test/status');
+  },
+
+  async enter() {
+    return apiRequest('/test/enter', { method: 'POST' });
+  },
+
+  async exit() {
+    return apiRequest('/test/exit', { method: 'POST' });
+  },
+
+  async setChannel(channel, state, brightness = 1.0) {
+    return apiRequest('/test/channel', {
+      method: 'POST',
+      body: JSON.stringify({ channel, state, brightness })
+    });
+  },
+
+  async setAll(on) {
+    return apiRequest('/test/all', {
+      method: 'POST',
+      body: JSON.stringify({ on })
+    });
+  },
+
+  async runPattern(name) {
+    return apiRequest('/test/pattern', {
+      method: 'POST',
+      body: JSON.stringify({ name })
     });
   }
 };

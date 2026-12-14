@@ -7,24 +7,48 @@ import './App.css';
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [sessionMessage, setSessionMessage] = useState('');
 
   useEffect(() => {
-    // Check if user is already authenticated
-    setAuthenticated(auth.isAuthenticated());
-    setLoading(false);
+    let cancelled = false;
+
+    const checkSession = async () => {
+      const valid = await auth.verifySession();
+      if (!cancelled) {
+        setAuthenticated(valid);
+        setLoading(false);
+      }
+    };
+
+    const handleUnauthorized = (event) => {
+      if (!cancelled) {
+        setAuthenticated(false);
+        setSessionMessage(event?.detail?.reason || 'Session expired. Please log in again.');
+      }
+    };
+
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    checkSession();
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    };
   }, []);
 
   const handleLogin = () => {
+    setSessionMessage('');
     setAuthenticated(true);
   };
 
   const handleLogout = () => {
     auth.logout();
+    setSessionMessage('');
     setAuthenticated(false);
   };
 
   if (loading) {
-    return <div className="app-loading">Loading...</div>;
+    return <div className="app-loading">Verifying session...</div>;
   }
 
   return (
@@ -32,7 +56,7 @@ export default function App() {
       {authenticated ? (
         <Dashboard onLogout={handleLogout} />
       ) : (
-        <Login onLogin={handleLogin} />
+        <Login onLogin={handleLogin} sessionMessage={sessionMessage} />
       )}
     </div>
   );

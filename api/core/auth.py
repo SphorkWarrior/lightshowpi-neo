@@ -7,8 +7,10 @@ IP-based access control.
 
 import os
 import secrets
+import sqlite3
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional, List
 import json
 
@@ -20,12 +22,59 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 log = logging.getLogger(__name__)
 
+MIN_PASSWORD_LENGTH = 8
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _default_secret_path() -> Path:
+    home = os.getenv("SYNCHRONIZED_LIGHTS_HOME")
+    base = Path(home) if home else _REPO_ROOT
+    return base / "data" / ".jwt_secret"
+
+
+def _load_or_create_jwt_secret(secret_path: Optional[Path] = None) -> str:
+    """Return JWT secret from env var or persist a generated key in data/.jwt_secret."""
+    env_secret = os.getenv("JWT_SECRET_KEY", "").strip()
+    if env_secret:
+        return env_secret
+
+    path = secret_path or _default_secret_path()
+    try:
+        if path.is_file():
+            existing = path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+    except OSError as e:
+        log.warning("Could not read JWT secret file %s: %s", path, e)
+
+    generated = secrets.token_urlsafe(48)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as e:
+        log.warning("Could not persist JWT secret to %s: %s", path, e)
+    return generated
+
+
+def password_problem(password: str) -> Optional[str]:
+    """Return a validation error message if password is invalid, else None."""
+    if not password or not isinstance(password, str):
+        return "Password must not be empty"
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+    return None
+
+
 # JWT configuration
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_urlsafe(32))
+SECRET_KEY = _load_or_create_jwt_secret()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 
 
 class AuthManager:
@@ -146,6 +195,25 @@ class AuthManager:
             'allowed_ips': json.loads(user['allowed_ips']) if user['allowed_ips'] else None
         }
 
+    def set_password(self, username: str, new_password: str) -> bool:
+        """
+        Update an existing user's password hash.
+
+        Returns:
+            bool: True if the user existed and was updated, False otherwise
+        """
+        password_hash = self.hash_password(new_password)
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE users SET password_hash = ? WHERE username = ?",
+                (password_hash, username),
+            )
+            updated = cursor.rowcount > 0
+        if updated:
+            log.info(f"Updated password for user: {username}")
+        return updated
+
     @staticmethod
     def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
         """
@@ -159,10 +227,11 @@ class AuthManager:
             str: JWT token
         """
         to_encode = data.copy()
+        now = datetime.now(timezone.utc)
         if expires_delta:
-            expire = datetime.utcnow() + expires_delta
+            expire = now + expires_delta
         else:
-            expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+            expire = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
 
         to_encode.update({"exp": expire})
         encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
@@ -217,7 +286,7 @@ class AuthManager:
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Security(security)
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(security)
 ) -> dict:
     """
     Dependency for getting the current authenticated user.
@@ -231,6 +300,13 @@ async def get_current_user(
     Raises:
         HTTPException: If authentication fails
     """
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     token = credentials.credentials
     payload = AuthManager.decode_token(token)  # Use static method
     username = payload.get("sub")

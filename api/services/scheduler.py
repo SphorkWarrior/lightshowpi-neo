@@ -151,6 +151,14 @@ class SchedulerService:
         """
         log.info(f"Scheduled start triggered (mode: {mode})")
         try:
+            from api.services.test_mode_manager import get_test_mode_manager
+            tm = get_test_mode_manager()
+            if tm and tm.is_active():
+                log.warning("Skipping scheduled start because test mode is active")
+                return
+        except Exception:
+            pass
+        try:
             success = self.lightshow.start(mode=mode)
             if success:
                 log.info(f"Lightshow started successfully by scheduler in {mode} mode")

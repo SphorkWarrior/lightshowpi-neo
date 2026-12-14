@@ -39,6 +39,9 @@ class APIConfig:
         self.enabled = self._get_bool('api', 'enabled', False)
         self.host = self._get_str('api', 'host', '0.0.0.0')
         self.port = self._get_int('api', 'port', 8000)
+        self.web_port = self._get_int('api', 'web_port', 3000)
+        self.web_dist = self._get_str('api', 'web_dist', '')
+        self.test_mode_timeout_minutes = self._get_int('api', 'test_mode_timeout_minutes', 5)
         self.cloud_url = self._get_str('api', 'cloud_url', '')
         self.cloud_key = self._get_str('api', 'cloud_key', '')
         self.db_path = self._get_str('api', 'db_path', '')
@@ -105,6 +108,15 @@ class APIConfig:
             value: State value
         """
         self.cm.update_state(key, value)
+
+    def update_states(self, values: dict):
+        """
+        Atomically update multiple state keys in one locked write.
+
+        Args:
+            values: Mapping of state keys to values
+        """
+        self.cm.update_states(values)
 
     def get_state(self, key: str, default: str = "") -> str:
         """

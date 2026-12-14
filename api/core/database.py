@@ -47,9 +47,11 @@ class Database:
         Yields:
             sqlite3.Connection: Database connection
         """
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=5.0)
         conn.row_factory = sqlite3.Row  # Return rows as dictionaries
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA synchronous = NORMAL")
         try:
             yield conn
             conn.commit()
@@ -63,6 +65,7 @@ class Database:
     def initialize_schema(self):
         """Create all database tables if they don't exist."""
         with self.get_connection() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             cursor = conn.cursor()
 
             # Users table

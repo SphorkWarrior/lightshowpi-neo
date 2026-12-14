@@ -92,6 +92,12 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
+class PasswordChangeRequest(BaseModel):
+    """Request model for updating the authenticated user's password."""
+    current_password: str
+    new_password: str = Field(..., min_length=8)
+
+
 # Client models
 class ClientCreate(BaseModel):
     """Request model for creating a new client Pi."""
@@ -296,7 +302,34 @@ class ChannelControl(BaseModel):
     """Request model for controlling a specific channel."""
     channel: int = Field(..., ge=0, le=15)
     state: bool  # True = on, False = off
+    brightness: float = Field(default=1.0, ge=0.0, le=1.0)
     client_id: Optional[str] = None  # If None, applies to server
+
+
+class TestModeAll(BaseModel):
+    """Request model for turning all test mode channels on or off."""
+    on: bool
+
+
+class TestModePatternName(str, Enum):
+    """Supported relay/light test patterns."""
+    FLASH = "flash"
+    CYLON = "cylon"
+    STEP = "step"
+
+
+class TestModePatternRequest(BaseModel):
+    """Request model for triggering a test mode pattern."""
+    name: TestModePatternName
+
+
+class TestModeStatus(BaseModel):
+    """Current hardware test mode status."""
+    active: bool
+    channel_count: Optional[int] = None
+    channels: List[float] = Field(default_factory=list)
+    seconds_remaining: Optional[float] = None
+    entered_by: Optional[str] = None
 
 
 # Analytics models

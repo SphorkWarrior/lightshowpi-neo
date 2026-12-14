@@ -20,6 +20,7 @@ lgpio: modern GPIO library for Linux (via gpio_adapter.py)
 """
 
 import argparse
+import json
 import logging
 import math
 import time
@@ -960,8 +961,109 @@ def test():
 #         parser.print_help()
 
 
+def serve_test_mode(hc_instance):
+    """Run a lightweight stdin/stdout JSON-line server for Web UI relay/hardware test mode."""
+    gpio_len = cm.hardware.gpio_len
+    levels = [0.0] * gpio_len
+    try:
+        hc_instance.initialize()
+        hc_instance.turn_off_lights(False)
+
+        ready_msg = {
+            "ready": True,
+            "channels": gpio_len,
+            "pin_modes": list(cm.hardware.pin_modes),
+        }
+        sys.stdout.write(json.dumps(ready_msg) + "\n")
+        sys.stdout.flush()
+
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                cmd_obj = json.loads(line)
+                cmd = cmd_obj.get("cmd")
+
+                if cmd == "set":
+                    idx = int(cmd_obj["channel"])
+                    if idx < 0 or idx >= gpio_len:
+                        raise ValueError(f"Channel {idx} out of range (0-{gpio_len - 1})")
+                    state_on = bool(cmd_obj.get("state", False))
+                    brightness = float(cmd_obj.get("brightness", 1.0)) if state_on else 0.0
+                    brightness = max(0.0, min(1.0, brightness))
+                    if state_on and brightness > 0.0:
+                        hc_instance.set_light(idx, False, brightness)
+                        levels[idx] = brightness
+                    else:
+                        hc_instance.set_light(idx, False, 0.0)
+                        levels[idx] = 0.0
+                    resp = {"ok": True, "levels": levels}
+
+                elif cmd == "all":
+                    on = bool(cmd_obj.get("on", False))
+                    if on:
+                        hc_instance.turn_on_lights(False)
+                        levels = [1.0] * gpio_len
+                    else:
+                        hc_instance.turn_off_lights(False)
+                        levels = [0.0] * gpio_len
+                    resp = {"ok": True, "levels": levels}
+
+                elif cmd == "pattern":
+                    name = str(cmd_obj.get("name", "")).lower()
+                    hc_instance.turn_off_lights(False)
+                    if name == "flash":
+                        for idx in range(gpio_len):
+                            hc_instance.set_light(idx, False, 1.0)
+                            time.sleep(0.25)
+                            hc_instance.set_light(idx, False, 0.0)
+                            time.sleep(0.08)
+                    elif name == "step":
+                        for idx in range(gpio_len):
+                            hc_instance.set_light(idx, False, 1.0)
+                            time.sleep(0.2)
+                        time.sleep(0.25)
+                        hc_instance.turn_off_lights(False)
+                    elif name == "cylon":
+                        seq = list(range(gpio_len)) + list(range(gpio_len - 2, -1, -1))
+                        for idx in seq:
+                            hc_instance.set_light(idx, False, 1.0)
+                            time.sleep(0.14)
+                            hc_instance.set_light(idx, False, 0.0)
+                    else:
+                        raise ValueError(f"Unknown test pattern: {name}")
+                    levels = [0.0] * gpio_len
+                    resp = {"ok": True, "levels": levels}
+
+                elif cmd == "quit":
+                    hc_instance.turn_off_lights(False)
+                    levels = [0.0] * gpio_len
+                    sys.stdout.write(json.dumps({"ok": True, "levels": levels}) + "\n")
+                    sys.stdout.flush()
+                    break
+
+                else:
+                    raise ValueError(f"Unknown command: {cmd}")
+            except Exception as exc:
+                resp = {"ok": False, "error": str(exc), "levels": levels}
+
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+    finally:
+        try:
+            hc_instance.turn_off_lights(False)
+        except Exception:
+            pass
+        hc_instance.clean_up()
+
+
 def main():
     """main"""
+    if args.serve:
+        serve_test_mode(hc)
+        return
+
     hc.initialize()
     hc.network.unset_playing()
 
@@ -1039,6 +1141,8 @@ if __name__ == "__main__":
                         help='time in seconds to full on or off')
     parser.add_argument('--config', default="",
                     help='Config File Override')
+    parser.add_argument('--serve', action="store_true",
+                        help='Run JSON-line stdin/stdout test mode controller server')
 
     args = parser.parse_args()
 

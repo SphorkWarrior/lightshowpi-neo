@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { config as configApi } from '../services/api';
+import { config as configApi, auth as authApi } from '../services/api';
 import '../styles/ConfigManager.css';
 
 const TABS = [
@@ -21,6 +21,38 @@ export default function ConfigManager({ onBack, onLogout }) {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwNotice, setPwNotice] = useState('');
+
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    setPwNotice('');
+    if (newPassword.length < 8) {
+      setPwError('New password must be at least 8 characters');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New passwords do not match');
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await authApi.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwNotice('✓ Password updated successfully');
+    } catch (err) {
+      setPwError(err.message || 'Failed to update password');
+    } finally {
+      setPwSaving(false);
+    }
+  };
 
   useEffect(() => {
     loadConfig();
@@ -891,6 +923,52 @@ export default function ConfigManager({ onBack, onLogout }) {
                     <span className="label">Active Config File:</span>
                     <code className="value">{cfg.overrides_file}</code>
                   </div>
+                </div>
+
+                <div className="card config-card">
+                  <h2>🔐 Account Security</h2>
+                  <p className="config-hint">
+                    Update your web interface login password (minimum 8 characters).
+                  </p>
+                  <form onSubmit={handlePasswordChange}>
+                    <div className="form-group">
+                      <label htmlFor="pw-current">Current Password</label>
+                      <input
+                        id="pw-current"
+                        type="password"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="pw-new">New Password</label>
+                      <input
+                        id="pw-new"
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        minLength={8}
+                        required
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="pw-confirm">Confirm New Password</label>
+                      <input
+                        id="pw-confirm"
+                        type="password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        minLength={8}
+                        required
+                      />
+                    </div>
+                    {pwError && <div className="error-banner">{pwError}</div>}
+                    {pwNotice && <div className="success-banner">{pwNotice}</div>}
+                    <button type="submit" className="btn btn-primary" disabled={pwSaving}>
+                      {pwSaving ? 'Updating...' : 'Update Password'}
+                    </button>
+                  </form>
                 </div>
               </div>
             )}

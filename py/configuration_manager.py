@@ -222,6 +222,49 @@ class Configuration(object):
         except (configparser.NoOptionError, configparser.NoSectionError):
             return default
 
+    def update_states(self, values):
+        """Atomically update multiple application state entries in a single locked write.
+
+        Re-reads the latest state from disk while holding ``LOCK_EX`` so updates
+        from concurrent processes (lightshow, button manager, API) are not lost.
+
+        :param values: mapping of state key -> value
+        :type values: dict
+        """
+        if not values:
+            return
+
+        str_values = {str(k): str(v) for k, v in values.items()}
+        logging.info('Updating application state %s', str_values)
+
+        if not os.path.isfile(self.state_file):
+            with open(self.state_file, 'wt'):
+                pass
+
+        with open(self.state_file, 'r+t') as state_fp:
+            if fcntl is not None:
+                _lock_file(state_fp, fcntl.LOCK_EX)
+            try:
+                state_fp.seek(0)
+                self.state.clear()
+                self.state.read_file(state_fp, self.state_file)
+                if not self.state.has_section(self.state_section):
+                    self.state.add_section(self.state_section)
+                for key, val in str_values.items():
+                    self.state.set(self.state_section, key, val)
+                state_fp.seek(0)
+                state_fp.truncate(0)
+                self.state.write(state_fp)
+                state_fp.flush()
+            finally:
+                if fcntl is not None:
+                    _lock_file(state_fp, fcntl.LOCK_UN)
+
+        try:
+            self._state_mtime = os.stat(self.state_file).st_mtime_ns
+        except OSError:
+            self._state_mtime = None
+
     def update_state(self, name, value):
         """Update the application state (name / value pair)
 
@@ -231,25 +274,7 @@ class Configuration(object):
         :param value: value to update option name to
         :type value: str
         """
-        value = str(value)
-        logging.info('Updating application state {%s: %s}', name, value)
-
-        if not self.state.has_section(self.state_section):
-            self.state.add_section(self.state_section)
-
-        self.state.set(self.state_section, name, value)
-
-        with open(self.state_file, 'wt') as state_fp:
-            if fcntl is not None:
-                _lock_file(state_fp, fcntl.LOCK_EX)
-            self.state.write(state_fp)
-            if fcntl is not None:
-                _lock_file(state_fp, fcntl.LOCK_UN)
-
-        try:
-            self._state_mtime = os.stat(self.state_file).st_mtime_ns
-        except OSError:
-            self._state_mtime = None
+        self.update_states({name: value})
 
     def set_configs(self):
 

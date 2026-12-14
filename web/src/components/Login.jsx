@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { auth } from '../services/api';
 import '../styles/Login.css';
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, sessionMessage = '' }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -32,9 +32,9 @@ export default function Login({ onLogin }) {
         </div>
 
         <form onSubmit={handleSubmit} className="login-form">
-          {error && (
+          {(error || sessionMessage) && (
             <div className="error-message">
-              {error}
+              {error || sessionMessage}
             </div>
           )}
 
@@ -73,8 +73,7 @@ export default function Login({ onLogin }) {
         </form>
 
         <div className="login-footer">
-          <p>Default: admin / admin123</p>
-          <p className="warning">⚠️ Change password after first login</p>
+          <p className="warning">Sign in with your LightShowPi account</p>
         </div>
       </div>
     </div>

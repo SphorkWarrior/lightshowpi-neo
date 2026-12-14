@@ -106,6 +106,19 @@ def _translate_pin(pin: int) -> int:
 # Core Setup Functions
 # ============================================================================
 
+def _close_existing_chip():
+    """Close any open GPIO chip handle before re-opening to avoid fd leaks."""
+    global _chip_handle
+    if _chip_handle is not None:
+        try:
+            lgpio.gpiochip_close(_chip_handle)
+        except Exception:
+            pass
+        _chip_handle = None
+    _pwm_pins.clear()
+    _digital_states.clear()
+
+
 def wiringPiSetupPY():
     """Initialize GPIO chip using lgpio (wiringPi pin numbering mode)
 
@@ -116,9 +129,9 @@ def wiringPiSetupPY():
     """
     global _chip_handle, _pin_mode
     try:
+        _close_existing_chip()
         _chip_handle = lgpio.gpiochip_open(0)
         _pin_mode = 'wiringpi'  # Use wiringPi pin numbering
-        _digital_states.clear()
         logging.debug("GPIO initialized with lgpio, handle: %s, mode: wiringPi", _chip_handle)
     except Exception as e:
         logging.error("Failed to initialize GPIO: %s", e)
@@ -135,9 +148,9 @@ def wiringPiSetupGpio():
     """
     global _chip_handle, _pin_mode
     try:
+        _close_existing_chip()
         _chip_handle = lgpio.gpiochip_open(0)
         _pin_mode = 'wiringpi'  # Keep backward-compatible mode
-        _digital_states.clear()
         logging.debug("GPIO initialized with lgpio, handle: %s, mode: BCM", _chip_handle)
     except Exception as e:
         logging.error("Failed to initialize GPIO: %s", e)

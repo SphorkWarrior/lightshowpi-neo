@@ -215,6 +215,8 @@ class Lightshow(object):
         self.cache_filename = None
         self.config_filename = None
         self.song_filename = None
+        self.song_title = ""
+        self.song_duration = 0.0
         self.terminal = None
         self.sequence_filename = None
         self.sequence_type = 'auto'
@@ -222,6 +224,7 @@ class Lightshow(object):
         self.sequence_timing_ms = float(cm.custom_sequences.timing)
         self.sequence_brightness_range = float(cm.custom_sequences.brightness_range)
         self.sequence_matrix = None
+        self._sequence_normalized = False
         self.last_song_skipped = False
 
         self.output = lambda raw_data: None
@@ -258,7 +261,12 @@ class Lightshow(object):
             curses.wrapper(self.launch_curses)
 
         # Reset the state to indicate whether we're playing
-        cm.update_state('now_playing', "0")
+        cm.update_states({
+            'now_playing': '0',
+            'song_title': '',
+            'song_duration': '',
+            'song_started_at': '',
+        })
 
     def exit_function(self):
         """atexit function"""
@@ -277,7 +285,12 @@ class Lightshow(object):
         hc.clean_up()
 
         # Reset the state to indicate whether we're playing
-        cm.update_state('now_playing', "0")
+        cm.update_states({
+            'now_playing': '0',
+            'song_title': '',
+            'song_duration': '',
+            'song_started_at': '',
+        })
 
         if cm.lightshow.mode == 'stream-in' and self.streaming:
             try:
@@ -319,10 +332,13 @@ class Lightshow(object):
                 np.maximum(brightness - self.decay_factor, 0.0, out=self.decay)
 
         elif self.sequence_type == 'csv':
-            b_range = self.sequence_brightness_range if self.sequence_brightness_range > 0 else 255.0
-            brightness = matrix / b_range
-            brightness = nan_to_num(brightness, copy=False)
-            clip(brightness, 0.0, 1.0, out=brightness)
+            if self._sequence_normalized:
+                brightness = matrix
+            else:
+                b_range = self.sequence_brightness_range if self.sequence_brightness_range > 0 else 255.0
+                brightness = matrix / b_range
+                brightness = nan_to_num(brightness, copy=False)
+                clip(brightness, 0.0, 1.0, out=brightness)
 
         if self.terminal:
             self.terminal.curses_render(brightness)
@@ -647,7 +663,13 @@ class Lightshow(object):
             if not rows:
                 return False
 
-            self.sequence_matrix = np.asarray(rows, dtype=np.float32)
+            mat = np.asarray(rows, dtype=np.float32)
+            b_range = self.sequence_brightness_range if self.sequence_brightness_range > 0 else 255.0
+            mat /= np.float32(b_range)
+            nan_to_num(mat, copy=False)
+            clip(mat, 0.0, 1.0, out=mat)
+            self.sequence_matrix = mat
+            self._sequence_normalized = True
             return True
         except Exception as e:
             log.error("Failed to load custom sequence %s: %s", self.sequence_filename, e)
@@ -687,7 +709,9 @@ class Lightshow(object):
         self.light_delay = int(cm.lightshow.light_delay * chunks_per_sec)
 
         # Output a bit about what we're about to play to the logs
-        num_frames = str(self.music_file.getnframes() / self.sample_rate)
+        total_sec = (self.music_file.getnframes() / float(self.sample_rate)) if self.sample_rate else 0.0
+        self.song_duration = total_sec
+        num_frames = str(total_sec)
         log.info("Playing: " + self.song_filename + " (" + num_frames + " sec) [mode=" + self.sequence_type + "]")
         print("Playing: " + self.song_filename, flush=True)
 
@@ -767,6 +791,7 @@ class Lightshow(object):
         self.song_filename = args.file
         self.sequence_type = 'auto'
         self.sequence_matrix = None
+        self._sequence_normalized = False
 
         if args.playlist is not None and args.file is None:
             most_votes = [None, None, []]
@@ -776,6 +801,7 @@ class Lightshow(object):
                     if len(song[2]) >= len(most_votes[2]):
                         most_votes = song
 
+            current_song_idx_saved = False
             if most_votes[0] is not None:
                 log.info("Most Votes: " + str(most_votes))
                 current_song = most_votes
@@ -807,11 +833,16 @@ class Lightshow(object):
                     else:
                         next_song = 0
 
-                    cm.update_state('song_to_play', str(next_song))
+                    cm.update_states({
+                        'song_to_play': str(next_song),
+                        'current_song': str(songs.index(current_song)),
+                    })
+                    current_song_idx_saved = True
 
             # Get filename to play and store the current song playing in state cfg
             self.song_filename = current_song[1]
-            cm.update_state('current_song', str(songs.index(current_song)))
+            if not current_song_idx_saved:
+                cm.update_state('current_song', str(songs.index(current_song)))
 
         self.song_filename = self.song_filename.replace("$SYNCHRONIZED_LIGHTS_HOME", cm.home_dir)
 
@@ -829,10 +860,13 @@ class Lightshow(object):
         except Exception:
             metadata = None
 
+        self.song_title = os.path.basename(self.song_filename)
         if metadata is not None:
             if "title" in metadata and "artist" in metadata:
+                self.song_title = f"{metadata['title'][0]} - {metadata['artist'][0]}"
                 now_playing = "Now Playing " + metadata["title"][0] + " by " + metadata["artist"][0]
             elif "title" in metadata:
+                self.song_title = str(metadata["title"][0])
                 now_playing = "Now Playing " + metadata["title"][0]
             else:
                 now_playing = "Now Playing " + os.path.basename(self.song_filename)
@@ -940,8 +974,13 @@ class Lightshow(object):
             play_now = False
             print("saving sync file")
 
-        # Update state with currently playing song name
-        cm.update_state('now_playing', os.path.basename(self.song_filename))
+        # Update state with currently playing song name and progress metadata
+        cm.update_states({
+            'now_playing': os.path.basename(self.song_filename),
+            'song_title': self.song_title or os.path.basename(self.song_filename),
+            'song_duration': f"{self.song_duration:.2f}",
+            'song_started_at': f"{time.time():.2f}",
+        })
 
         bytes_per_frame = max(1, 2 * self.num_channels)
 
@@ -1008,7 +1047,12 @@ class Lightshow(object):
         self.network.unset_playing()
 
         # Reset the state to indicate whether we're playing
-        cm.update_state('now_playing', "0")
+        cm.update_states({
+            'now_playing': '0',
+            'song_title': '',
+            'song_duration': '',
+            'song_started_at': '',
+        })
 
         if not play_now:
             PrePostShow('postshow', hc).execute()
@@ -1052,7 +1096,12 @@ class Lightshow(object):
                     if 1 <= int(ch) <= cm.hardware.gpio_len:
                         hc.set_light(int(ch) - 1, False, 1.0)
 
-            cm.update_state('now_playing', f"Idle ({int(round(idle_sec))}s)")
+            cm.update_states({
+                'now_playing': f"Idle ({int(round(idle_sec))}s)",
+                'song_title': f"Idle between songs ({int(round(idle_sec))}s)",
+                'song_duration': f"{idle_sec:.2f}",
+                'song_started_at': f"{time.time():.2f}",
+            })
             _write_now_playing(cm.home_dir, f"Idle between songs ({int(round(idle_sec))}s)")
 
             start = time.time()
@@ -1064,7 +1113,12 @@ class Lightshow(object):
                 time.sleep(0.2)
         finally:
             self.network.unset_playing()
-            cm.update_state('now_playing', "0")
+            cm.update_states({
+                'now_playing': '0',
+                'song_title': '',
+                'song_duration': '',
+                'song_started_at': '',
+            })
             _write_now_playing(cm.home_dir, "")
             hc.clean_up()
 

@@ -69,6 +69,7 @@ class FFT(object):
         self.num_bins = int(num_bins)
         self.input_channels = int(input_channels)
         self.window = np.hanning(self.chunk_size).astype(np.float32) if self.chunk_size > 0 else np.empty(0, dtype=np.float32)
+        self._windowed_buf = np.empty(max(0, self.chunk_size), dtype=np.float32)
         self.min_frequency = min_frequency
         self.max_frequency = max_frequency
         self.custom_channel_mapping = custom_channel_mapping
@@ -121,19 +122,22 @@ class FFT(object):
         if n_samples == 0 or not np.any(samples):
             return np.zeros(self.num_bins, dtype=np.float32)
 
-        # Reuse precomputed Hanning window unless chunk length differs
+        # Reuse precomputed Hanning window & float32 work buffer unless chunk length differs
         if n_samples != len(self.window):
             self.window = np.hanning(n_samples).astype(np.float32)
+            self._windowed_buf = np.empty(n_samples, dtype=np.float32)
+        elif len(self._windowed_buf) != n_samples:
+            self._windowed_buf = np.empty(n_samples, dtype=np.float32)
 
-        windowed = samples * self.window
+        np.multiply(samples, self.window, out=self._windowed_buf)
 
         # Apply real FFT and drop Nyquist bin using a zero-copy slice instead of np.delete
-        spectrum = np.fft.rfft(windowed)[:-1]
+        spectrum = np.fft.rfft(self._windowed_buf)[:-1]
         if len(spectrum) == 0:
             return np.zeros(self.num_bins, dtype=np.float32)
 
-        # Compute power spectrum directly without square-root overhead of abs()
-        power = spectrum.real ** 2 + spectrum.imag ** 2
+        # Compute power spectrum directly without square-root or exponent overhead
+        power = spectrum.real * spectrum.real + spectrum.imag * spectrum.imag
 
         cache_matrix = np.zeros(self.num_bins, dtype=np.float32)
         if n_samples == self.chunk_size:

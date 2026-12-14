@@ -10,6 +10,7 @@ import ScheduleManager from './ScheduleManager';
 import PlaylistSongManager from './PlaylistSongManager';
 import SequenceEditor from './SequenceEditor';
 import ConfigManager from './ConfigManager';
+import RelayTestPanel from './RelayTestPanel';
 import '../styles/Dashboard.css';
 
 export default function Dashboard({ onLogout }) {
@@ -218,6 +219,15 @@ export default function Dashboard({ onLogout }) {
     );
   }
 
+  if (activeView === 'test') {
+    return (
+      <RelayTestPanel
+        onBack={() => setActiveView('dashboard')}
+        onLogout={onLogout}
+      />
+    );
+  }
+
   const customSongsCount = songsSummary.filter((s) => s.sequence_mode === 'custom').length;
   const activePlaylistObj = playlistsList.find((p) => p.is_active || p.active);
 
@@ -268,6 +278,13 @@ export default function Dashboard({ onLogout }) {
               onClick={() => setActiveView('config')}
             >
               ⚙️ Config
+            </button>
+            <button
+              type="button"
+              className="nav-pill"
+              onClick={() => setActiveView('test')}
+            >
+              🧪 Relay Test
             </button>
           </nav>
         </div>
@@ -371,7 +388,7 @@ export default function Dashboard({ onLogout }) {
             <button
               onClick={handleStart}
               className="btn btn-success btn-large"
-              disabled={status?.state === 'playing'}
+              disabled={status?.state === 'playing' || status?.state === 'test_mode'}
             >
               ▶ Start
             </button>

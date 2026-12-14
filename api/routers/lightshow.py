@@ -79,6 +79,19 @@ async def start_lightshow(
     if manager.is_running() and (request.song_id is not None or request.playlist_id is not None or request.playlist):
         manager.stop(graceful=True)
 
+    try:
+        from api.services.test_mode_manager import get_test_mode_manager
+        tm = get_test_mode_manager()
+        if tm and tm.is_active():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Exit test mode before starting the lightshow",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
     success = manager.start(
         mode=request.mode.value if request.mode else None,
         playlist=playlist_path,
@@ -168,13 +181,22 @@ async def get_status(
     except Exception:
         pass
 
+    state_val = status_info["state"]
+    try:
+        from api.services.test_mode_manager import get_test_mode_manager
+        tm = get_test_mode_manager()
+        if tm and tm.is_active():
+            state_val = LightshowState.TEST_MODE.value
+    except Exception:
+        pass
+
     return {
-        "state": status_info["state"],
+        "state": state_val,
         "current_song": status_info.get("current_song"),
         "current_song_id": None,
         "playlist": playlist_display,
-        "elapsed_time": None,
-        "total_time": None,
+        "elapsed_time": status_info.get("elapsed_time"),
+        "total_time": status_info.get("total_time"),
         "schedule_enabled": True,
         "next_scheduled_event": None,
         "clients": [],

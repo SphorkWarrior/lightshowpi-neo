@@ -112,6 +112,7 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+data/.jwt_secret
 api/data/*.db
 api/data/*.db-journal
 .env

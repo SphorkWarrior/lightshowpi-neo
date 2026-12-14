@@ -12,6 +12,7 @@ import subprocess
 import logging
 import time
 from typing import Optional, Dict, Any
+from collections import deque
 from enum import Enum
 from threading import Thread, Lock
 
@@ -50,6 +51,7 @@ class LightshowManager:
         self.lock = Lock()
         self.output_thread: Optional[Thread] = None
         self.error_message: Optional[str] = None
+        self._recent_output: deque = deque(maxlen=25)
 
         # Get paths
         self.home = os.getenv("SYNCHRONIZED_LIGHTS_HOME")
@@ -72,7 +74,9 @@ class LightshowManager:
             for line in iter(self.process.stdout.readline, b''):
                 if line:
                     decoded = line.decode('utf-8', errors='replace').strip()
-                    log.info(f"[lightshow] {decoded}")
+                    if decoded:
+                        self._recent_output.append(decoded)
+                        log.info(f"[lightshow] {decoded}")
 
                     # Parse output for current song info
                     if "Playing:" in decoded or "Now playing:" in decoded:
@@ -85,6 +89,13 @@ class LightshowManager:
                             self.current_song = os.path.basename(raw_song)
         except Exception as e:
             log.error(f"Error reading subprocess output: {e}")
+
+    def _format_exit_error(self, returncode: int) -> str:
+        """Build a concise diagnostic message from recent subprocess output."""
+        last_line = next((line for line in reversed(self._recent_output) if line), "")
+        if last_line:
+            return f"Process exited with code {returncode}: {last_line}"
+        return f"Process exited with code {returncode}"
 
     def start(self, playlist: Optional[str] = None, song: Optional[str] = None, mode: Optional[str] = None) -> bool:
         """
@@ -104,8 +115,19 @@ class LightshowManager:
                 return False
 
             try:
+                from api.services.test_mode_manager import get_test_mode_manager
+                tm = get_test_mode_manager()
+                if tm and tm.is_active():
+                    self.error_message = "Cannot start lightshow while test mode is active"
+                    log.warning(self.error_message)
+                    return False
+            except Exception:
+                pass
+
+            try:
                 self.state = LightshowState.STARTING
                 self.error_message = None
+                self._recent_output.clear()
 
                 # Build command
                 cmd = [self.python_bin, self.synchronized_lights_script]
@@ -186,10 +208,15 @@ class LightshowManager:
                 # Wait briefly to verify process did not fail immediately
                 for _ in range(4):
                     time.sleep(0.1)
-                    if self.process.poll() is not None:
-                        log.error("Lightshow process terminated immediately")
+                    poll = self.process.poll()
+                    if poll is not None:
+                        if self.output_thread:
+                            self.output_thread.join(timeout=0.3)
+                        err_msg = self._format_exit_error(poll)
+                        log.error(f"Lightshow process terminated immediately: {err_msg}")
+                        self.process = None
                         self.state = LightshowState.ERROR
-                        self.error_message = "Process terminated immediately"
+                        self.error_message = err_msg
                         return False
 
                 self.state = LightshowState.PLAYING
@@ -257,7 +284,12 @@ class LightshowManager:
         if poll is not None:
             self.process = None
             if self.state == LightshowState.PLAYING:
-                self.state = LightshowState.IDLE
+                if poll != 0:
+                    self.state = LightshowState.ERROR
+                    self.error_message = self._format_exit_error(poll)
+                    log.error(f"Lightshow terminated unexpectedly: {self.error_message}")
+                else:
+                    self.state = LightshowState.IDLE
             return False
 
         return True
@@ -270,12 +302,36 @@ class LightshowManager:
             self.state = LightshowState.IDLE
             self.current_song = None
 
+        elapsed_time: Optional[float] = None
+        total_time: Optional[float] = None
+
         if running:
             try:
                 self.config.reload_state()
                 now_playing = self.config.get_state('now_playing', '')
-                if now_playing and now_playing not in ('0', '1'):
+                song_title = self.config.get_state('song_title', '')
+                if song_title:
+                    self.current_song = song_title
+                elif now_playing and now_playing not in ('0', '1'):
                     self.current_song = now_playing
+
+                raw_dur = self.config.get_state('song_duration', '')
+                if raw_dur:
+                    try:
+                        dur_val = float(raw_dur)
+                        if dur_val > 0:
+                            total_time = dur_val
+                    except ValueError:
+                        pass
+
+                raw_start = self.config.get_state('song_started_at', '')
+                if raw_start and now_playing not in ('', '0'):
+                    try:
+                        started_at = float(raw_start)
+                        elapsed_val = max(0.0, time.time() - started_at)
+                        elapsed_time = min(total_time, elapsed_val) if total_time is not None else elapsed_val
+                    except ValueError:
+                        pass
             except Exception as e:
                 log.debug(f"Could not read state file: {e}")
 
@@ -284,6 +340,8 @@ class LightshowManager:
             "is_running": running,
             "current_song": self.current_song,
             "current_playlist": self.current_playlist,
+            "elapsed_time": elapsed_time,
+            "total_time": total_time,
             "error_message": self.error_message,
             "pid": self.process.pid if self.process else None
         }
