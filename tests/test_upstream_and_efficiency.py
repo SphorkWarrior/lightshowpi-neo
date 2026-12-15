@@ -383,3 +383,100 @@ class TestRelayTestMode:
         finally:
             tm.exit(reason="cleanup")
             set_test_mode_manager(None)
+
+
+class TestSecondSongPlaylistFixes:
+    """Verify ALSA device cleanup between songs and ConfigService enum serialization."""
+
+    def test_audio_device_closed_before_reopen(self, monkeypatch):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "py"))
+        import synchronized_lights as sl_mod
+
+        active_pcms = []
+
+        class _SingleSubdevicePCM:
+            def __init__(self, *args, **kwargs):
+                if active_pcms:
+                    raise RuntimeError("Device or resource busy [default]")
+                self.closed = False
+                self.written = []
+                active_pcms.append(self)
+
+            def write(self, data):
+                self.written.append(data)
+
+            def close(self):
+                if not self.closed:
+                    self.closed = True
+                    active_pcms.remove(self)
+
+        fake_aa = SimpleNamespace(
+            PCM=_SingleSubdevicePCM,
+            PCM_PLAYBACK=0,
+            PCM_NORMAL=0,
+            PCM_FORMAT_S16_LE=0,
+        )
+        fake_cm = SimpleNamespace(
+            lightshow=SimpleNamespace(audio_out_card="default", mode="playlist")
+        )
+        monkeypatch.setattr(sl_mod, "aa", fake_aa)
+        monkeypatch.setattr(sl_mod, "cm", fake_cm)
+
+        ls = sl_mod.Lightshow.__new__(sl_mod.Lightshow)
+        ls.num_channels = 2
+        ls.sample_rate = 44100
+        ls.chunk_size = 4096
+        ls.output_device = None
+        ls.output = lambda raw_data: None
+
+        # Song 1 opens PCM
+        ls.set_audio_device()
+        first_pcm = ls.output_device
+        assert first_pcm is not None
+        assert first_pcm.closed is False
+
+        # Song 2 opens PCM cleanly even without an explicit intermediate close
+        ls.set_audio_device()
+        second_pcm = ls.output_device
+        assert first_pcm.closed is True
+        assert second_pcm is not first_pcm
+        assert second_pcm.closed is False
+
+        # Explicit cleanup releases ALSA handle
+        ls._close_audio_device()
+        assert second_pcm.closed is True
+        assert ls.output_device is None
+        assert len(active_pcms) == 0
+
+    def test_config_service_writes_enum_value_string(self, tmp_path, monkeypatch):
+        import configparser
+        import shutil
+        from api.core.config import APIConfig
+        from api.models.schemas import LightshowMode
+        from api.services.config_service import ConfigService
+
+        (tmp_path / "config").mkdir(parents=True)
+        (tmp_path / "logs").mkdir(parents=True)
+        repo_defaults = Path(__file__).resolve().parents[1] / "config" / "defaults.cfg"
+        shutil.copy2(repo_defaults, tmp_path / "config" / "defaults.cfg")
+        overrides_path = tmp_path / "config" / "overrides.cfg"
+        overrides_path.write_text("[api]\nenabled = true\n", encoding="utf-8")
+
+        monkeypatch.setenv("SYNCHRONIZED_LIGHTS_HOME", str(tmp_path))
+        import configuration_manager as cm_mod
+        orig_home, orig_cfg, orig_log = cm_mod.HOME_DIR, cm_mod.CONFIG_DIR, cm_mod.LOG_DIR
+        try:
+            cm_mod.HOME_DIR = str(tmp_path)
+            cm_mod.CONFIG_DIR = os.path.join(str(tmp_path), "config")
+            cm_mod.LOG_DIR = os.path.join(str(tmp_path), "logs")
+
+            svc = ConfigService(APIConfig(str(overrides_path)))
+            cfg = svc.get_config()
+            cfg["lightshow"]["mode"] = LightshowMode.PLAYLIST
+            svc.update_config({"lightshow": cfg["lightshow"]})
+
+            parser = configparser.RawConfigParser()
+            parser.read(str(overrides_path), encoding="utf-8")
+            assert parser.get("lightshow", "mode") == "playlist"
+        finally:
+            cm_mod.HOME_DIR, cm_mod.CONFIG_DIR, cm_mod.LOG_DIR = orig_home, orig_cfg, orig_log

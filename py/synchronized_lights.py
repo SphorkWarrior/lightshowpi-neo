@@ -227,6 +227,7 @@ class Lightshow(object):
         self._sequence_normalized = False
         self.last_song_skipped = False
 
+        self.output_device = None
         self.output = lambda raw_data: None
 
         self.mean = np.full(cm.hardware.gpio_len, 12.0, dtype='float32')
@@ -268,6 +269,16 @@ class Lightshow(object):
             'song_started_at': '',
         })
 
+    def _close_audio_device(self):
+        """Close any open ALSA playback device so subsequent songs can reopen cleanly."""
+        if getattr(self, "output_device", None) is not None:
+            try:
+                self.output_device.close()
+            except Exception:
+                pass
+            self.output_device = None
+        self.output = lambda raw_data: None
+
     def exit_function(self):
         """atexit function"""
         if self.music_file:
@@ -275,6 +286,9 @@ class Lightshow(object):
                 self.music_file.close()
             except Exception:
                 pass
+            self.music_file = None
+
+        self._close_audio_device()
 
         if self.server:
             self.network.set_playing()
@@ -364,13 +378,19 @@ class Lightshow(object):
             if cm.lightshow.mode == 'stream-in':
                 self.num_channels = 2
 
-            output_device = aa.PCM(aa.PCM_PLAYBACK, aa.PCM_NORMAL, cm.lightshow.audio_out_card,
-                                   channels=self.num_channels,
-                                   rate=self.sample_rate,
-                                   format=aa.PCM_FORMAT_S16_LE,
-                                   periodsize=self.chunk_size)
-
-            self.output = lambda raw_data: output_device.write(raw_data)
+            self._close_audio_device()
+            self.output_device = aa.PCM(
+                aa.PCM_PLAYBACK,
+                aa.PCM_NORMAL,
+                cm.lightshow.audio_out_card,
+                channels=self.num_channels,
+                rate=self.sample_rate,
+                format=aa.PCM_FORMAT_S16_LE,
+                periodsize=self.chunk_size,
+            )
+            self.output = self.output_device.write
+        else:
+            self._close_audio_device()
 
     def set_audio_source(self):
         stream_reader = None
@@ -880,6 +900,7 @@ class Lightshow(object):
         """Play the next song from the play list (or --file argument)."""
 
         # get the next song to play
+        self.decay.fill(0.0)
         self.get_song()
 
         # If we're server tell the client to reset Overrides
@@ -1034,6 +1055,7 @@ class Lightshow(object):
             if self.music_file:
                 self.music_file.close()
                 self.music_file = None
+            self._close_audio_device()
 
         if not self.cache_found and not play_now and self.sequence_type == 'auto':
             if cache_rows:

@@ -320,10 +320,14 @@ class ConfigService:
         if "lightshow" in payload and payload["lightshow"] is not None:
             ls = payload["lightshow"]
             ensure_section("lightshow")
-            parser.set("lightshow", "mode", str(ls["mode"]))
+            raw_mode = ls["mode"]
+            mode_str = raw_mode.value if hasattr(raw_mode, "value") else str(raw_mode)
+            parser.set("lightshow", "mode", mode_str)
             parser.set("lightshow", "randomize_playlist", "yes" if ls["randomize_playlist"] else "no")
             parser.set("lightshow", "idle_time_between_songs", str(round(float(ls["idle_time_between_songs"]), 2)))
-            parser.set("lightshow", "idle_lights_mode", str(ls["idle_lights_mode"]))
+            raw_idle_mode = ls["idle_lights_mode"]
+            idle_mode_str = raw_idle_mode.value if hasattr(raw_idle_mode, "value") else str(raw_idle_mode)
+            parser.set("lightshow", "idle_lights_mode", idle_mode_str)
             idle_chs = [str(int(c)) for c in (ls.get("idle_lights_channels") or []) if int(c) > 0]
             parser.set("lightshow", "idle_lights_channels", ",".join(idle_chs))
 

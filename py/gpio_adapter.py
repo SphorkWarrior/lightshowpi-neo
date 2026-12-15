@@ -182,6 +182,10 @@ def pinModePY(pin: int, mode: int):
     _digital_states.pop(bcm_pin, None)
 
     try:
+        try:
+            lgpio.gpio_free(_chip_handle, bcm_pin)
+        except Exception:
+            pass
         if mode == INPUT:
             lgpio.gpio_claim_input(_chip_handle, bcm_pin)
         elif mode == OUTPUT:
